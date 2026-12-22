@@ -127,7 +127,7 @@ private:
     State                         mState;
     ByteArray                     mMeshLocalPrefix;
     bool                          mIgnoreMeshLocalPrefixForTest = false;
-    bool                          mIgnoreRoute64ForTest = false;
+    bool                          mIgnoreRoute64ForTest         = false;
 
     NetworkData mSharedNetworkData;
     bool        mHasSharedNetworkData = false;

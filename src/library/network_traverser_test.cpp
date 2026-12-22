@@ -123,26 +123,24 @@ public:
 
     void StartChildQueries()
     {
-        mTraverser.mState = NetworkTraverser::State::kQueryingChildren;
-        mTraverser.mMeshLocalPrefix = {0xfd, 0, 0, 0, 0, 0, 0, 1};
+        mTraverser.mState                   = NetworkTraverser::State::kQueryingChildren;
+        mTraverser.mMeshLocalPrefix         = {0xfd, 0, 0, 0, 0, 0, 0, 1};
         mTraverser.mChildrenToQuery[0xfc01] = true;
         mTraverser.mChildrenToQuery[0xfc02] = false;
         mTraverser.FinalizeNode();
     }
 
-    uint16_t CurrentRloc16() const { return mTraverser.mCurrentQueryRloc16; }
-    size_t PendingChildCount() const { return mTraverser.mChildrenToQuery.size(); }
+    uint16_t    CurrentRloc16() const { return mTraverser.mCurrentQueryRloc16; }
+    size_t      PendingChildCount() const { return mTraverser.mChildrenToQuery.size(); }
     std::string CurrentQueryTarget() const { return mTraverser.mCurrentQueryTarget; }
-    int64_t TimeoutRemainingMs()
+    int64_t     TimeoutRemainingMs()
     {
-        return std::chrono::duration_cast<std::chrono::milliseconds>(
-            mTraverser.mRequestTimeoutTimer.GetFireTime() - Clock::now()).count();
+        return std::chrono::duration_cast<std::chrono::milliseconds>(mTraverser.mRequestTimeoutTimer.GetFireTime() -
+                                                                     Clock::now())
+            .count();
     }
 
-    void SetIgnoreMeshLocalPrefixForTest(bool aIgnore)
-    {
-        mTraverser.mIgnoreMeshLocalPrefixForTest = aIgnore;
-    }
+    void SetIgnoreMeshLocalPrefixForTest(bool aIgnore) { mTraverser.mIgnoreMeshLocalPrefixForTest = aIgnore; }
 };
 
 TEST_F(NetworkTraverserTest, Start_InitiatesDatasetQuery)
@@ -154,9 +152,10 @@ TEST_F(NetworkTraverserTest, Start_InitiatesDatasetQuery)
 
 TEST_F(NetworkTraverserTest, SleepyChildTimeoutPersistsAcrossChunks)
 {
-    uint64_t lastQueryFlags = 0;
-    mCommissioner.mCommandDiagGetQueryCallback = [&](Commissioner::ErrorHandler, const std::string &,
-                                                     uint64_t aFlags) { lastQueryFlags = aFlags; };
+    uint64_t lastQueryFlags                    = 0;
+    mCommissioner.mCommandDiagGetQueryCallback = [&](Commissioner::ErrorHandler, const std::string &, uint64_t aFlags) {
+        lastQueryFlags = aFlags;
+    };
 
     StartChildQueries();
     EXPECT_EQ(PendingChildCount(), 1u);
@@ -165,7 +164,7 @@ TEST_F(NetworkTraverserTest, SleepyChildTimeoutPersistsAcrossChunks)
 
     NetDiagData sleepyId;
     sleepyId.mPresentFlags = lastQueryFlags;
-    sleepyId.mMacAddr = 0xfc01;
+    sleepyId.mMacAddr      = 0xfc01;
     SimulateDiagAnswer(CurrentQueryTarget(), sleepyId);
     EXPECT_GE(TimeoutRemainingMs(), 9000);
 
@@ -329,14 +328,14 @@ TEST_F(NetworkTraverserTest, Traverse_Fallback_Prefix_Discovery)
     // Should now be discovering prefix via multicast
     EXPECT_EQ(queryCount, 1);
     EXPECT_EQ(lastQueryAddr, "ff03::2");
-    EXPECT_EQ(lastQueryFlags, NetDiagData::kMacAddrBit);
+    EXPECT_EQ(lastQueryFlags, NetDiagData::kAddrsBit);
 
     // 2. Simulate response from a router
     // The response address must contain the prefix we want to discover.
     std::string responderAddr = "fd00:0000:0000:0002:0000:00ff:fe00:0400";
     NetDiagData chunk0;
-    chunk0.mPresentFlags = NetDiagData::kMacAddrBit;
-    chunk0.mMacAddr = 0x0400;
+    chunk0.mPresentFlags = NetDiagData::kAddrsBit;
+    chunk0.mAddrs.push_back(responderAddr);
 
     SimulateDiagAnswer(responderAddr, chunk0);
 
@@ -397,7 +396,7 @@ TEST_F(NetworkTraverserTest, Traverse_Fallback_Route64_Discovery)
 
     // We need to simulate answers for ALL leader chunks to trigger FinalizeNode()
     int leaderChunkCount = NetworkTraverser::GetLeaderChunkCount();
-    
+
     for (int i = 0; i < leaderChunkCount; ++i)
     {
         NetDiagData chunk;
@@ -697,8 +696,13 @@ TEST_F(NetworkTraverserTest, Traverse_Timeout_Retry_Limit)
     ActiveOperationalDataset dataset;
     dataset.mMeshLocalPrefix = {0xfd, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01};
 
-    int queryCount                             = 0;
-    mCommissioner.mCommandDiagGetQueryCallback = [&](Commissioner::ErrorHandler, const std::string &, uint64_t) {
+    int         queryCount = 0;
+    std::string lastQueryAddr;
+    uint64_t    lastQueryFlags                 = 0;
+    mCommissioner.mCommandDiagGetQueryCallback = [&](Commissioner::ErrorHandler, const std::string &aAddr,
+                                                     uint64_t aFlags) {
+        lastQueryAddr  = aAddr;
+        lastQueryFlags = aFlags;
         queryCount++;
     };
 
@@ -719,13 +723,21 @@ TEST_F(NetworkTraverserTest, Traverse_Timeout_Retry_Limit)
     TriggerTimeout();
     EXPECT_EQ(queryCount, 4);
 
-    // Retry 4 -> Max Retries Exceeded on Chunk 0 (ID)
-    // Should give up on this node.
-    // Since it is Leader, and we haven't found it, traverse should fail.
+    // After the leader's first chunk fails, traversal tries multicast Route64 discovery.
     TriggerTimeout();
+    EXPECT_FALSE(finished);
+    EXPECT_EQ(queryCount, 5);
+    EXPECT_EQ(lastQueryAddr, "ff03::2");
+    EXPECT_EQ(lastQueryFlags, NetDiagData::kRoute64Bit);
+
+    // The traversal fails only after the multicast fallback also exhausts its retries.
+    for (int retry = 0; retry < 4; ++retry)
+    {
+        TriggerTimeout();
+    }
 
     EXPECT_TRUE(finished);
-    EXPECT_EQ(finishError.GetCode(), ErrorCode::kNotFound); // "Leader not found"
+    EXPECT_EQ(finishError.GetCode(), ErrorCode::kNotFound);
 }
 
 TEST_F(NetworkTraverserTest, Traverse_Timeout_Skip_Chunk)
