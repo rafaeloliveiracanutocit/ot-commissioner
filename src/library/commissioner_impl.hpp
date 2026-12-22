@@ -78,8 +78,7 @@ class CommissionerImpl : public Commissioner
     friend class JoinerSession;
 
 public:
-    using ActiveDatasetAndRawHandler =
-        std::function<void(const ActiveOperationalDataset *, const ByteArray *, Error)>;
+    using ActiveDatasetAndRawHandler = std::function<void(const ActiveOperationalDataset *, const ByteArray *, Error)>;
 
     explicit CommissionerImpl(CommissionerHandler &aHandler, struct event_base *aEventBase);
 
@@ -129,7 +128,7 @@ public:
 
     void  GetActiveDataset(Handler<ActiveOperationalDataset> aHandler, uint16_t aDatasetFlags) override;
     Error GetActiveDataset(ActiveOperationalDataset &, uint16_t) override { return ERROR_UNIMPLEMENTED(""); }
-    void GetActiveDatasetAndRaw(ActiveDatasetAndRawHandler aHandler, uint16_t aDatasetFlags);
+    void  GetActiveDatasetAndRaw(ActiveDatasetAndRawHandler aHandler, uint16_t aDatasetFlags);
     Error GetActiveDataset(ActiveOperationalDataset &, ByteArray &, uint16_t) override
     {
         return ERROR_UNIMPLEMENTED("");

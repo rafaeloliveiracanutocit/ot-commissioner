@@ -293,21 +293,20 @@ Error CommissionerSafe::GetActiveDataset(ActiveOperationalDataset &aDataset, uin
 }
 
 Error CommissionerSafe::GetActiveDataset(ActiveOperationalDataset &aDataset,
-                                         ByteArray &aRawDataset,
-                                         uint16_t aDatasetFlags)
+                                         ByteArray                &aRawDataset,
+                                         uint16_t                  aDatasetFlags)
 {
     std::promise<Error> pro;
-    auto wait = [&pro, &aDataset, &aRawDataset](const ActiveOperationalDataset *dataset,
-                                               const ByteArray *rawDataset,
-                                               Error error) {
-        if (dataset != nullptr) aDataset = *dataset;
-        if (rawDataset != nullptr) aRawDataset = *rawDataset;
+    auto wait = [&pro, &aDataset, &aRawDataset](const ActiveOperationalDataset *dataset, const ByteArray *rawDataset,
+                                                Error error) {
+        if (dataset != nullptr)
+            aDataset = *dataset;
+        if (rawDataset != nullptr)
+            aRawDataset = *rawDataset;
         pro.set_value(error);
     };
 
-    PushAsyncRequest([this, wait, aDatasetFlags]() {
-        mImpl->GetActiveDatasetAndRaw(wait, aDatasetFlags);
-    });
+    PushAsyncRequest([this, wait, aDatasetFlags]() { mImpl->GetActiveDatasetAndRaw(wait, aDatasetFlags); });
     return pro.get_future().get();
 }
 
