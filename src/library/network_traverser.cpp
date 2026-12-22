@@ -113,6 +113,7 @@ Error NetworkTraverser::Start(Commissioner::TraverseHandler aHandler)
     mCollectedData.clear();
     mRoutersToQuery.clear();
     mChildrenToQuery.clear();
+    mCurrentChildIsSleepy = false;
     mHandler = aHandler;
     mHasSharedNetworkData = false;
 
@@ -227,13 +228,9 @@ void NetworkTraverser::QueryChunk()
 
     int timeoutMs = kDefaultTimeoutMs;
 
-    if (mState == State::kQueryingChildren)
+    if (mState == State::kQueryingChildren && mCurrentChildIsSleepy)
     {
-        // is it sleepy?
-        if (mChildrenToQuery.count(mCurrentQueryRloc16) && mChildrenToQuery.at(mCurrentQueryRloc16))
-        {
-            timeoutMs = kSleepyTimeoutMs;
-        }
+        timeoutMs = kSleepyTimeoutMs;
     }
 
     mRequestTimeoutTimer.Start(std::chrono::milliseconds(timeoutMs));
@@ -633,7 +630,7 @@ void NetworkTraverser::FinalizeNode()
 
         auto     it          = mChildrenToQuery.begin();
         uint16_t childRloc16 = it->first;
-        // bool isSleepy = it->second;
+        mCurrentChildIsSleepy = it->second;
         mChildrenToQuery.erase(it);
 
         const Address addr = GetMeshLocalAddress(childRloc16);

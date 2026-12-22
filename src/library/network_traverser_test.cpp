@@ -33,6 +33,7 @@
 #include "event2/event.h"
 #include "library/network_traverser.hpp"
 
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <gtest/gtest.h>
@@ -120,6 +121,24 @@ public:
 
     void TriggerTimeout() { mTraverser.HandleTimer(mTraverser.mRequestTimeoutTimer); }
 
+    void StartChildQueries()
+    {
+        mTraverser.mState = NetworkTraverser::State::kQueryingChildren;
+        mTraverser.mMeshLocalPrefix = {0xfd, 0, 0, 0, 0, 0, 0, 1};
+        mTraverser.mChildrenToQuery[0xfc01] = true;
+        mTraverser.mChildrenToQuery[0xfc02] = false;
+        mTraverser.FinalizeNode();
+    }
+
+    uint16_t CurrentRloc16() const { return mTraverser.mCurrentQueryRloc16; }
+    size_t PendingChildCount() const { return mTraverser.mChildrenToQuery.size(); }
+    std::string CurrentQueryTarget() const { return mTraverser.mCurrentQueryTarget; }
+    int64_t TimeoutRemainingMs()
+    {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(
+            mTraverser.mRequestTimeoutTimer.GetFireTime() - Clock::now()).count();
+    }
+
     void SetIgnoreMeshLocalPrefixForTest(bool aIgnore)
     {
         mTraverser.mIgnoreMeshLocalPrefixForTest = aIgnore;
@@ -131,6 +150,40 @@ TEST_F(NetworkTraverserTest, Start_InitiatesDatasetQuery)
     EXPECT_EQ(mTraverser.Start({}), ErrorCode::kNone);
     EXPECT_TRUE(mCommissioner.mGetActiveDatasetHandler != nullptr);
     EXPECT_TRUE(mTraverser.IsActive());
+}
+
+TEST_F(NetworkTraverserTest, SleepyChildTimeoutPersistsAcrossChunks)
+{
+    uint64_t lastQueryFlags = 0;
+    mCommissioner.mCommandDiagGetQueryCallback = [&](Commissioner::ErrorHandler, const std::string &,
+                                                     uint64_t aFlags) { lastQueryFlags = aFlags; };
+
+    StartChildQueries();
+    EXPECT_EQ(PendingChildCount(), 1u);
+    EXPECT_EQ(CurrentRloc16(), 0xfc01);
+    EXPECT_GE(TimeoutRemainingMs(), 9000);
+
+    NetDiagData sleepyId;
+    sleepyId.mPresentFlags = lastQueryFlags;
+    sleepyId.mMacAddr = 0xfc01;
+    SimulateDiagAnswer(CurrentQueryTarget(), sleepyId);
+    EXPECT_GE(TimeoutRemainingMs(), 9000);
+
+    NetDiagData sleepyAddresses;
+    sleepyAddresses.mPresentFlags = lastQueryFlags;
+    SimulateDiagAnswer(CurrentQueryTarget(), sleepyAddresses);
+
+    // Finish the remaining chunks to advance to the next, non-sleepy child.
+    for (size_t i = 2; i < NetworkTraverser::GetChildChunkCount(); ++i)
+    {
+        NetDiagData chunk;
+        chunk.mPresentFlags = lastQueryFlags;
+        SimulateDiagAnswer(CurrentQueryTarget(), chunk);
+    }
+
+    EXPECT_EQ(CurrentRloc16(), 0xfc02);
+    EXPECT_LT(TimeoutRemainingMs(), 1000);
+    mTraverser.Stop();
 }
 
 TEST_F(NetworkTraverserTest, Traverse_Flow_LeaderOnly)

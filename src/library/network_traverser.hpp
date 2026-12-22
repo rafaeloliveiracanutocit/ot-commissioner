@@ -142,6 +142,7 @@ private:
     size_t                mCurrentChunkIndex;
     int                   mRetryCount;
     bool                  mDeviceRetried;
+    bool                  mCurrentChildIsSleepy = false;
 
     // Topology
     std::set<uint16_t>       mRoutersToQuery;
