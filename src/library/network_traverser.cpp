@@ -239,7 +239,10 @@ void NetworkTraverser::QueryChunk()
 void NetworkTraverser::HandleTimer(Timer &aTimer)
 {
     (void)aTimer;
-    if (mRetryCount < kMaxRetries)
+    // A sleepy child's single 10-second wait already covers a delayed reply.
+    // Retrying each missing chunk would stall serial traversal for 40 seconds.
+    int maxRetries = (mState == State::kQueryingChildren && mCurrentChildIsSleepy) ? 0 : kMaxRetries;
+    if (mRetryCount < maxRetries)
     {
         mRetryCount++;
         mDeviceRetried = true;
@@ -380,18 +383,26 @@ void NetworkTraverser::OnDiagGetAnswer(const std::string &aPeerAddr, const NetDi
             LOG_INFO(LOG_REGION_MESHDIAG, "OnDiagGetAnswer: Network Data MISSING in response.");
         }
     }
-    if ((aDiagAnsMsg.mPresentFlags & requested) == 0)
-    {
-        return;
-    }
-
-    // Match. Store data
     Address addr;
     // aPeerAddr is string IP. Convert to Address.
     if (addr.Set(aPeerAddr) != ErrorCode::kNone)
     {
         return;
     }
+
+    if ((aDiagAnsMsg.mPresentFlags & requested) == 0)
+    {
+        Address currentTarget;
+        // A child can legitimately reply with no TLVs for an unsupported chunk.
+        // Only accept that answer after its identity chunk and from the queried child.
+        if (mState != State::kQueryingChildren || mCurrentChunkIndex == 0 || aDiagAnsMsg.mPresentFlags != 0 ||
+            currentTarget.Set(mCurrentQueryTarget) != ErrorCode::kNone || addr != currentTarget)
+        {
+            return;
+        }
+    }
+
+    // Match. Store data
 
     // For children, we might want to validate MacAddr matches target RLOC16.
     if (mState == State::kQueryingChildren)

@@ -185,6 +185,91 @@ TEST_F(NetworkTraverserTest, SleepyChildTimeoutPersistsAcrossChunks)
     mTraverser.Stop();
 }
 
+TEST_F(NetworkTraverserTest, SleepyChildDoesNotRetryAfterTenSecondTimeout)
+{
+    int queryCount                             = 0;
+    mCommissioner.mCommandDiagGetQueryCallback = [&](Commissioner::ErrorHandler, const std::string &, uint64_t) {
+        queryCount++;
+    };
+
+    StartChildQueries();
+    EXPECT_EQ(queryCount, 1);
+    EXPECT_GE(TimeoutRemainingMs(), 9000);
+
+    TriggerTimeout();
+    EXPECT_EQ(queryCount, 2);
+    EXPECT_EQ(CurrentRloc16(), 0xfc02);
+    EXPECT_LT(TimeoutRemainingMs(), 1000);
+    mTraverser.Stop();
+}
+
+TEST_F(NetworkTraverserTest, SleepyChildDoesNotRetryMissingVendorChunk)
+{
+    uint64_t lastQueryFlags                    = 0;
+    int      queryCount                        = 0;
+    mCommissioner.mCommandDiagGetQueryCallback = [&](Commissioner::ErrorHandler, const std::string &, uint64_t aFlags) {
+        lastQueryFlags = aFlags;
+        queryCount++;
+    };
+
+    StartChildQueries();
+    for (size_t i = 0; i + 1 < NetworkTraverser::GetChildChunkCount(); ++i)
+    {
+        NetDiagData chunk;
+        chunk.mPresentFlags = lastQueryFlags;
+        if (i == 0)
+        {
+            chunk.mMacAddr = 0xfc01;
+        }
+        SimulateDiagAnswer(CurrentQueryTarget(), chunk);
+    }
+
+    int queriesBeforeTimeout = queryCount;
+    EXPECT_GE(TimeoutRemainingMs(), 9000);
+    TriggerTimeout();
+    EXPECT_EQ(queryCount, queriesBeforeTimeout + 1);
+    EXPECT_EQ(CurrentRloc16(), 0xfc02);
+    mTraverser.Stop();
+}
+
+TEST_F(NetworkTraverserTest, EmptyAnswerFromCurrentChildSkipsUnsupportedChunk)
+{
+    uint64_t lastQueryFlags                    = 0;
+    int      queryCount                        = 0;
+    mCommissioner.mCommandDiagGetQueryCallback = [&](Commissioner::ErrorHandler, const std::string &, uint64_t aFlags) {
+        lastQueryFlags = aFlags;
+        queryCount++;
+    };
+
+    StartChildQueries();
+    NetDiagData empty;
+    SimulateDiagAnswer(CurrentQueryTarget(), empty);
+    EXPECT_EQ(queryCount, 1);
+    EXPECT_EQ(CurrentRloc16(), 0xfc01);
+
+    NetDiagData id;
+    id.mPresentFlags = NetDiagData::kMacAddrBit;
+    id.mMacAddr      = 0xfc01;
+    SimulateDiagAnswer(CurrentQueryTarget(), id);
+
+    for (size_t i = 1; i + 1 < NetworkTraverser::GetChildChunkCount(); ++i)
+    {
+        NetDiagData chunk;
+        chunk.mPresentFlags = lastQueryFlags;
+        SimulateDiagAnswer(CurrentQueryTarget(), chunk);
+    }
+
+    int queriesBeforeEmpty = queryCount;
+    SimulateDiagAnswer("fd00:0:0:1:0:ff:fe00:fc03", empty);
+    EXPECT_EQ(queryCount, queriesBeforeEmpty);
+    EXPECT_EQ(CurrentRloc16(), 0xfc01);
+
+    SimulateDiagAnswer(CurrentQueryTarget(), empty);
+    EXPECT_EQ(queryCount, queriesBeforeEmpty + 1);
+    EXPECT_EQ(CurrentRloc16(), 0xfc02);
+    mTraverser.Stop();
+}
+
 TEST_F(NetworkTraverserTest, Traverse_Flow_LeaderOnly)
 {
     Commissioner::TraverseHandler      handler;
