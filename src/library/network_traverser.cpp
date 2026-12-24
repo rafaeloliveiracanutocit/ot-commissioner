@@ -392,10 +392,13 @@ void NetworkTraverser::OnDiagGetAnswer(const std::string &aPeerAddr, const NetDi
 
     if ((aDiagAnsMsg.mPresentFlags & requested) == 0)
     {
-        Address currentTarget;
+        Address            currentTarget;
+        constexpr uint64_t kFramingFlags = NetDiagData::kAnswerBit | NetDiagData::kQueryIdBit;
         // A child can legitimately reply with no TLVs for an unsupported chunk.
-        // Only accept that answer after its identity chunk and from the queried child.
-        if (mState != State::kQueryingChildren || mCurrentChunkIndex == 0 || aDiagAnsMsg.mPresentFlags != 0 ||
+        // Answer and Query ID TLVs frame the reply without supplying diagnostic data.
+        // Only accept an empty answer after the identity chunk and from the queried child.
+        if (mState != State::kQueryingChildren || mCurrentChunkIndex == 0 ||
+            (aDiagAnsMsg.mPresentFlags & ~kFramingFlags) != 0 ||
             currentTarget.Set(mCurrentQueryTarget) != ErrorCode::kNone || addr != currentTarget)
         {
             return;

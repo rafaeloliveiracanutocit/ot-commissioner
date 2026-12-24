@@ -243,6 +243,7 @@ TEST_F(NetworkTraverserTest, EmptyAnswerFromCurrentChildSkipsUnsupportedChunk)
 
     StartChildQueries();
     NetDiagData empty;
+    empty.mPresentFlags = NetDiagData::kAnswerBit | NetDiagData::kQueryIdBit;
     SimulateDiagAnswer(CurrentQueryTarget(), empty);
     EXPECT_EQ(queryCount, 1);
     EXPECT_EQ(CurrentRloc16(), 0xfc01);
@@ -263,6 +264,11 @@ TEST_F(NetworkTraverserTest, EmptyAnswerFromCurrentChildSkipsUnsupportedChunk)
     SimulateDiagAnswer("fd00:0:0:1:0:ff:fe00:fc03", empty);
     EXPECT_EQ(queryCount, queriesBeforeEmpty);
     EXPECT_EQ(CurrentRloc16(), 0xfc01);
+
+    NetDiagData unrelated;
+    unrelated.mPresentFlags = NetDiagData::kAnswerBit | NetDiagData::kVersionBit;
+    SimulateDiagAnswer(CurrentQueryTarget(), unrelated);
+    EXPECT_EQ(queryCount, queriesBeforeEmpty);
 
     SimulateDiagAnswer(CurrentQueryTarget(), empty);
     EXPECT_EQ(queryCount, queriesBeforeEmpty + 1);
