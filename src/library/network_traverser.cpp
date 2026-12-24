@@ -113,7 +113,8 @@ Error NetworkTraverser::Start(Commissioner::TraverseHandler aHandler)
     mCollectedData.clear();
     mRoutersToQuery.clear();
     mChildrenToQuery.clear();
-    mHandler = aHandler;
+    mCurrentChildIsSleepy = false;
+    mHandler              = aHandler;
     mHasSharedNetworkData = false;
 
     const char *env = std::getenv("OT_COMM_IGNORE_PREFIX_FOR_TEST");
@@ -150,7 +151,7 @@ void NetworkTraverser::OnActiveDataset(const ActiveOperationalDataset *aDataset,
     }
 
     mMeshLocalPrefix = aDataset->mMeshLocalPrefix;
-    
+
     if (mIgnoreMeshLocalPrefixForTest)
     {
         mMeshLocalPrefix.clear();
@@ -170,13 +171,13 @@ void NetworkTraverser::StartFallbackPrefixDiscovery()
 {
     LOG_INFO(LOG_REGION_MESHDIAG, "Mesh Local Prefix not found in dataset. Starting fallback discovery...");
     mState = State::kFallbackPrefixDiscovery;
-    
+
     mCurrentQueryTarget = "ff03::2"; // Realm-local all routers
-    mPendingChunks = {NetDiagData::kAddrsBit};
-    mCurrentChunkIndex = 0;
-    mRetryCount = 0;
-    mDeviceRetried = false;
-    
+    mPendingChunks      = {NetDiagData::kAddrsBit};
+    mCurrentChunkIndex  = 0;
+    mRetryCount         = 0;
+    mDeviceRetried      = false;
+
     QueryChunk();
 }
 
@@ -227,13 +228,9 @@ void NetworkTraverser::QueryChunk()
 
     int timeoutMs = kDefaultTimeoutMs;
 
-    if (mState == State::kQueryingChildren)
+    if (mState == State::kQueryingChildren && mCurrentChildIsSleepy)
     {
-        // is it sleepy?
-        if (mChildrenToQuery.count(mCurrentQueryRloc16) && mChildrenToQuery.at(mCurrentQueryRloc16))
-        {
-            timeoutMs = kSleepyTimeoutMs;
-        }
+        timeoutMs = kSleepyTimeoutMs;
     }
 
     mRequestTimeoutTimer.Start(std::chrono::milliseconds(timeoutMs));
@@ -242,7 +239,10 @@ void NetworkTraverser::QueryChunk()
 void NetworkTraverser::HandleTimer(Timer &aTimer)
 {
     (void)aTimer;
-    if (mRetryCount < kMaxRetries)
+    // A sleepy child's single 10-second wait already covers a delayed reply.
+    // Retrying each missing chunk would stall serial traversal for 40 seconds.
+    int maxRetries = (mState == State::kQueryingChildren && mCurrentChildIsSleepy) ? 0 : kMaxRetries;
+    if (mRetryCount < maxRetries)
     {
         mRetryCount++;
         mDeviceRetried = true;
@@ -296,7 +296,8 @@ void NetworkTraverser::OnDiagGetAnswer(const std::string &aPeerAddr, const NetDi
             Address addr;
             IgnoreError(addr.Set(addrStr));
             auto annotation = addr.GetTypeAnnotation(mMeshLocalPrefix);
-            LOG_INFO(LOG_REGION_MESHDIAG, "Fallback: reported address {}{}", addrStr, annotation.empty() ? "" : " [" + annotation + "]");
+            LOG_INFO(LOG_REGION_MESHDIAG, "Fallback: reported address {}{}", addrStr,
+                     annotation.empty() ? "" : " [" + annotation + "]");
         }
 
         // Try to find an RLOC address in the reported list of addresses.
@@ -314,13 +315,15 @@ void NetworkTraverser::OnDiagGetAnswer(const std::string &aPeerAddr, const NetDi
                 if (raw.size() >= 16)
                 {
                     // Check for RLOC IID pattern: 0000:00ff:fe00:XXXX
-                    if (raw[8] == 0x00 && raw[9] == 0x00 && raw[10] == 0x00 &&
-                        raw[11] == 0xff && raw[12] == 0xfe && raw[13] == 0x00)
+                    if (raw[8] == 0x00 && raw[9] == 0x00 && raw[10] == 0x00 && raw[11] == 0xff && raw[12] == 0xfe &&
+                        raw[13] == 0x00)
                     {
                         mMeshLocalPrefix = ByteArray(raw.begin(), raw.begin() + 8);
-                        auto annotation = addr.GetTypeAnnotation(mMeshLocalPrefix);
-                        LOG_INFO(LOG_REGION_MESHDIAG, "Discovered Mesh Local Prefix from RLOC address {}{}: {}", addrStr, annotation.empty() ? "" : " [" + annotation + "]", utils::Hex(mMeshLocalPrefix));
-                        
+                        auto annotation  = addr.GetTypeAnnotation(mMeshLocalPrefix);
+                        LOG_INFO(LOG_REGION_MESHDIAG, "Discovered Mesh Local Prefix from RLOC address {}{}: {}",
+                                 addrStr, annotation.empty() ? "" : " [" + annotation + "]",
+                                 utils::Hex(mMeshLocalPrefix));
+
                         mRequestTimeoutTimer.Stop();
                         ProceedToQueryLeader();
                         return;
@@ -337,13 +340,14 @@ void NetworkTraverser::OnDiagGetAnswer(const std::string &aPeerAddr, const NetDi
             auto raw = addr.GetRaw();
             if (raw.size() >= 16)
             {
-                if (raw[8] == 0x00 && raw[9] == 0x00 && raw[10] == 0x00 &&
-                    raw[11] == 0xff && raw[12] == 0xfe && raw[13] == 0x00)
+                if (raw[8] == 0x00 && raw[9] == 0x00 && raw[10] == 0x00 && raw[11] == 0xff && raw[12] == 0xfe &&
+                    raw[13] == 0x00)
                 {
                     mMeshLocalPrefix = ByteArray(raw.begin(), raw.begin() + 8);
-                    auto annotation = addr.GetTypeAnnotation(mMeshLocalPrefix);
-                    LOG_INFO(LOG_REGION_MESHDIAG, "Discovered Mesh Local Prefix from source RLOC {}{}: {}", aPeerAddr, annotation.empty() ? "" : " [" + annotation + "]", utils::Hex(mMeshLocalPrefix));
-                    
+                    auto annotation  = addr.GetTypeAnnotation(mMeshLocalPrefix);
+                    LOG_INFO(LOG_REGION_MESHDIAG, "Discovered Mesh Local Prefix from source RLOC {}{}: {}", aPeerAddr,
+                             annotation.empty() ? "" : " [" + annotation + "]", utils::Hex(mMeshLocalPrefix));
+
                     mRequestTimeoutTimer.Stop();
                     ProceedToQueryLeader();
                     return;
@@ -379,18 +383,29 @@ void NetworkTraverser::OnDiagGetAnswer(const std::string &aPeerAddr, const NetDi
             LOG_INFO(LOG_REGION_MESHDIAG, "OnDiagGetAnswer: Network Data MISSING in response.");
         }
     }
-    if ((aDiagAnsMsg.mPresentFlags & requested) == 0)
-    {
-        return;
-    }
-
-    // Match. Store data
     Address addr;
     // aPeerAddr is string IP. Convert to Address.
     if (addr.Set(aPeerAddr) != ErrorCode::kNone)
     {
         return;
     }
+
+    if ((aDiagAnsMsg.mPresentFlags & requested) == 0)
+    {
+        Address            currentTarget;
+        constexpr uint64_t kFramingFlags = NetDiagData::kAnswerBit | NetDiagData::kQueryIdBit;
+        // A child can legitimately reply with no TLVs for an unsupported chunk.
+        // Answer and Query ID TLVs frame the reply without supplying diagnostic data.
+        // Only accept an empty answer after the identity chunk and from the queried child.
+        if (mState != State::kQueryingChildren || mCurrentChunkIndex == 0 ||
+            (aDiagAnsMsg.mPresentFlags & ~kFramingFlags) != 0 ||
+            currentTarget.Set(mCurrentQueryTarget) != ErrorCode::kNone || addr != currentTarget)
+        {
+            return;
+        }
+    }
+
+    // Match. Store data
 
     // For children, we might want to validate MacAddr matches target RLOC16.
     if (mState == State::kQueryingChildren)
@@ -469,15 +484,16 @@ void NetworkTraverser::FinalizeNode()
 
         if (!foundLeader || !(leaderData.mPresentFlags & NetDiagData::kRoute64Bit) || mIgnoreRoute64ForTest)
         {
-            LOG_WARN(LOG_REGION_MESHDIAG, "Leader failed to provide Route64. Trying multicast fallback to all routers...");
-            
-            mState = State::kFallbackRoute64Discovery;
+            LOG_WARN(LOG_REGION_MESHDIAG,
+                     "Leader failed to provide Route64. Trying multicast fallback to all routers...");
+
+            mState              = State::kFallbackRoute64Discovery;
             mCurrentQueryTarget = "ff03::2"; // Realm-local all routers
             mPendingChunks      = {NetDiagData::kRoute64Bit};
             mCurrentChunkIndex  = 0;
             mRetryCount         = 0;
             mDeviceRetried      = false;
-            
+
             QueryChunk();
             return;
         }
@@ -549,7 +565,7 @@ void NetworkTraverser::FinalizeNode()
 
         // Parse Route64 and proceed to query routers
         Route64 route64 = routeData.mRoute64;
-        
+
         for (uint8_t routerId = 0; routerId < 64; ++routerId)
         {
             uint8_t byteIdx = routerId / 8;
@@ -631,9 +647,9 @@ void NetworkTraverser::FinalizeNode()
             return;
         }
 
-        auto     it          = mChildrenToQuery.begin();
-        uint16_t childRloc16 = it->first;
-        // bool isSleepy = it->second;
+        auto     it           = mChildrenToQuery.begin();
+        uint16_t childRloc16  = it->first;
+        mCurrentChildIsSleepy = it->second;
         mChildrenToQuery.erase(it);
 
         const Address addr = GetMeshLocalAddress(childRloc16);

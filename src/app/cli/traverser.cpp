@@ -395,7 +395,7 @@ std::string Traverser::ProcessTraverseNetworkJob(Interpreter        *aInterprete
             try
             {
                 auto deviceObj = nlohmann::json::parse(jsonStr);
-                devices[key] = deviceObj;
+                devices[key]   = deviceObj;
             } catch (const std::exception &e)
             {
                 Console::Write(fmt::format("Failed to parse JSON for {}: {}\n", key, e.what()), Console::Color::kRed);

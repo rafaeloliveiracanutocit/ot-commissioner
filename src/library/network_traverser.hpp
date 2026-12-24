@@ -127,7 +127,7 @@ private:
     State                         mState;
     ByteArray                     mMeshLocalPrefix;
     bool                          mIgnoreMeshLocalPrefixForTest = false;
-    bool                          mIgnoreRoute64ForTest = false;
+    bool                          mIgnoreRoute64ForTest         = false;
 
     NetworkData mSharedNetworkData;
     bool        mHasSharedNetworkData = false;
@@ -142,6 +142,7 @@ private:
     size_t                mCurrentChunkIndex;
     int                   mRetryCount;
     bool                  mDeviceRetried;
+    bool                  mCurrentChildIsSleepy = false;
 
     // Topology
     std::set<uint16_t>       mRoutersToQuery;
